@@ -240,6 +240,7 @@
         const COL_PHOTO = 14;          // ជួរ O
         const COL_DETAILS_KM = 16;     // ជួរ Q
         const COL_DETAILS_ZH = 17;     // ជួរ R
+        const COL_VIDEO = 18;          // ជួរ S (Video Link: YouTube / TikTok / ផ្សេងៗ)
 
         let products = [];
         let globalBrandOrder = [];
@@ -433,6 +434,12 @@
             return encodeURIComponent(String(str || '')).replace(/'/g, '%27');
         }
 
+        // ពិនិត្យមើល Link វីដេអូពីជួរ S (គាំទ្រទាំង YouTube, TikTok, Facebook ឬ Link ផ្សេងៗ)
+        function isValidVideoUrl(url) {
+            if (!url) return false;
+            return /^https?:\/\//i.test(String(url).trim());
+        }
+
         function translateVariant(variantStr) {
             if (currentLang === 'km' || !variantStr) return variantStr;
             let translated = String(variantStr);
@@ -523,7 +530,8 @@
                         newStock: safeStr(row[COL_NEW_STOCK]),
                         linkphoto: safeStr(row[COL_PHOTO]),
                         detailsKm: safeStr(row[COL_DETAILS_KM]),
-                        detailsZh: safeStr(row[COL_DETAILS_ZH])
+                        detailsZh: safeStr(row[COL_DETAILS_ZH]),
+                        videoUrl: safeStr(row[COL_VIDEO])
                     });
                 }
             }
@@ -902,9 +910,15 @@
             }
             labelsHtml += '</div>';
 
+            const hasVideo = isValidVideoUrl(p.videoUrl);
+            const videoBadgeHtml = hasVideo
+                ? `<div class="absolute top-2 right-2 z-10 bg-red-600/90 text-white px-1.5 py-0.5 rounded-full text-[9px] font-bold shadow-sm flex items-center gap-0.5"><svg class="w-2.5 h-2.5 fill-current" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg><span>${currentLang === 'km' ? 'វីដេអូ' : '视频'}</span></div>`
+                : '';
+
             return `<div class="bg-white rounded-2xl border border-slate-200 p-3 transition-all flex flex-col justify-between cursor-pointer group ${cardClass}" onclick="openModal(${p._idx})">
                 <div class="mb-3 bg-[#f8fafc] rounded-xl p-2 flex items-center justify-center h-32 md:h-44 relative overflow-hidden">
                     ${labelsHtml}
+                    ${videoBadgeHtml}
                     <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(displayName)}" class="max-h-full max-w-full object-contain mix-blend-multiply transition duration-500 ${imageHoverClass}" onerror="this.onerror=null;this.src='https://placehold.co/300x300/f8fafc/94a3b8?text=No+Image'">
                 </div>
                 <div class="flex-1 flex flex-col">
@@ -1050,39 +1064,34 @@
                 if (p.linkphoto && p.linkphoto.startsWith('http') && navigator.canShare) {
                     try {
                         showToast(
-                            currentLang === 'km' ? '⏳ កំពុងរៀបចំរូបភាព...' : '⏳ 正在准备图片...',
+                            currentLang === 'km' ? '⏳ កំពុងរៀបចំរូបភាពសម្រាប់ចែករំលែក...' : '⏳ 正在准备分享图片...',
                             'bg-blue-600'
                         );
-                        const resp = await fetch(p.linkphoto);
+                        const resp = await fetch(p.linkphoto, { mode: 'cors' });
                         if (resp.ok) {
                             const blob = await resp.blob();
-                            const ext = (blob.type && blob.type.split('/')[1]) ? blob.type.split('/')[1].replace('jpeg', 'jpg') : 'jpg';
-                            const safeCode = (p.code || 'product').replace(/[^a-zA-Z0-9_-]/g, '_');
-                            const file = new File([blob], `${safeCode}.${ext}`, { type: blob.type || 'image/jpeg' });
+                            const mime = blob.type || 'image/jpeg';
+                            const ext = mime.includes('png') ? 'png' : (mime.includes('webp') ? 'webp' : 'jpg');
+                            const safeCode = (p.code || 'product').replace(/[^a-zA-Z0-9_-]/g, '');
+                            const file = new File([blob], `${safeCode}.${ext}`, { type: mime });
                             if (navigator.canShare({ files: [file] })) {
-                                await navigator.share({
-                                    files: [file],
-                                    title: `[${p.code}] ${displayName}`,
-                                    text: text
-                                });
+                                await navigator.share({ title: displayName, text, files: [file] });
                                 return;
                             }
                         }
-                    } catch (e) {
-                        if (e && e.name === 'AbortError') return;
+                    } catch (err) {
+                        if (err && err.name === 'AbortError') return;
                     }
                 }
-
+                // បើភ្ជាប់ឯកសាររូបភាពមិនបាន ចែករំលែកជាអត្ថបទភ្ជាប់ Link រូបភាព
                 try {
-                    await navigator.share({
-                        title: `[${p.code}] ${displayName}`,
-                        text: text
-                    });
+                    await navigator.share({ title: displayName, text });
                     return;
-                } catch (e) {
-                    if (e && e.name === 'AbortError') return;
+                } catch (err) {
+                    if (err && err.name === 'AbortError') return;
                 }
             }
+            // បើ Browser លើកុំព្យូទ័រមិនគាំទ្រ navigator.share ឱ្យចម្លងទុកជំនួស
             copyProductInfo(productIdx);
         }
 
@@ -1112,7 +1121,16 @@
             const telegramText = buildProductMessage(p, false);
             const telegramUrl = `https://t.me/${TELEGRAM_USERNAME}?text=${encodeURIComponent(telegramText)}`;
             const tgBtnLabel = currentLang === 'km' ? 'សួរតម្លៃ Telegram' : 'Telegram 询价';
+            const videoBtnLabel = currentLang === 'km' ? 'វីដេអូ' : '视频';
             const shareBtnLabel = currentLang === 'km' ? 'ចែករំលែក' : '分享';
+
+            // ប៊ូតុងវីដេអូ (បង្កប់ Link ពីជួរ S ផ្ទាល់ — ចុចភ្លាមលោតទៅ YouTube ឬ TikTok)
+            const videoBtnHtml = isValidVideoUrl(p.videoUrl)
+                ? `<a href='${escapeHtml(p.videoUrl)}' target='_blank' rel='noopener noreferrer' class='inline-flex items-center justify-center gap-1.5 bg-red-50 hover:bg-red-100 active:scale-[0.98] text-red-600 border border-red-200 font-bold text-xs sm:text-sm px-3.5 py-2 rounded-xl transition'>
+                        <svg class='w-4 h-4 shrink-0 fill-current' viewBox='0 0 24 24'><path d='M8 5v14l11-7z'/></svg>
+                        <span>${videoBtnLabel}</span>
+                   </a>`
+                : '';
 
             const actionsHtml = `
                 <div class='mt-4 max-w-xl mx-auto flex flex-wrap items-center justify-center gap-2'>
@@ -1120,6 +1138,7 @@
                         <svg class='w-4 h-4 shrink-0 fill-current' viewBox='0 0 24 24'><path d='M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z'/></svg>
                         <span>${tgBtnLabel}</span>
                     </a>
+                    ${videoBtnHtml}
                     <button type='button' onclick='shareProductInfo(${p._idx})' class='inline-flex items-center justify-center gap-1.5 bg-amber-50 hover:bg-amber-100 active:scale-[0.98] text-amber-800 border border-amber-200 font-bold text-xs sm:text-sm px-3.5 py-2 rounded-xl transition cursor-pointer'>
                         <svg class='w-4 h-4 shrink-0' fill='none' stroke='currentColor' viewBox='0 0 24 24'><path stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z'></path></svg>
                         <span>${shareBtnLabel}</span>
