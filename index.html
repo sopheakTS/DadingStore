@@ -974,7 +974,7 @@
             bottomNav.classList.remove('hidden');
         }
 
-        // បង្កើតអត្ថបទព័ត៌មានផលិតផលសម្រាប់ផ្ញើចូល Telegram ឬ Copy/Share
+        // បង្កើតអត្ថបទព័ត៌មានផលិតផលសម្រាប់ផ្ញើចូល Telegram ឬ Copy/Share (ភ្ជាប់ទាំង Link រូបភាព)
         function buildProductMessage(p, includeDetails = false) {
             const displayName = currentLang === 'km' ? p.nameKm : p.nameZh;
             const displayVariant = translateVariant(p.variant);
@@ -988,6 +988,7 @@
                 if (displayVariant) lines.push(`📏 ខ្នាត: ${displayVariant}`);
                 if (p.brand && p.brand !== 'Other') lines.push(`🏷️ ម៉ាក: ${p.brand}`);
                 if (includeDetails && rawDetails) lines.push(`ℹ️ ព័ត៌មានលម្អិត:\n${rawDetails}`);
+                if (p.linkphoto && p.linkphoto.startsWith('http')) lines.push(`🖼️ រូបភាព: ${p.linkphoto}`);
             } else {
                 if (!includeDetails) lines.push('您好！我想咨询价格 / 订购商品：');
                 lines.push(`📦 名称: ${displayName}`);
@@ -995,6 +996,7 @@
                 if (displayVariant) lines.push(`📏 规格: ${displayVariant}`);
                 if (p.brand && p.brand !== 'Other') lines.push(`🏷️ 品牌: ${p.brand}`);
                 if (includeDetails && rawDetails) lines.push(`ℹ️ 产品详情:\n${rawDetails}`);
+                if (p.linkphoto && p.linkphoto.startsWith('http')) lines.push(`🖼️ 图片: ${p.linkphoto}`);
             }
 
             // បន្ថែម Link ស្វែងរកផលិតផល (ពេលបើកលើវេបសាយពិត)
@@ -1015,31 +1017,28 @@
             const text = buildProductMessage(p, true);
 
             try {
-                const textarea = document.createElement('textarea');
-                textarea.value = text;
-                textarea.setAttribute('readonly', '');
-                textarea.style.position = 'fixed';
-                textarea.style.top = '-9999px';
-                textarea.style.left = '-9999px';
-                document.body.appendChild(textarea);
-                textarea.select();
-                textarea.setSelectionRange(0, 99999);
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.top = '-9999px';
+                document.body.appendChild(ta);
+                ta.select();
                 document.execCommand('copy');
-                document.body.removeChild(textarea);
-
+                document.body.removeChild(ta);
                 showToast(
                     currentLang === 'km' ? '📋 បានចម្លងព័ត៌មានទំនិញរួចរាល់!' : '📋 已复制商品信息!',
-                    'bg-slate-800'
+                    'bg-emerald-600'
                 );
-            } catch (err) {
+            } catch (e) {
                 showToast(
-                    currentLang === 'km' ? '⚠️ មិនអាចចម្លងបានទេ' : '⚠️ 复制失败',
+                    currentLang === 'km' ? '⚠️ មិនអាចចម្លងបានទេ' : '⚠️ 无法复制',
                     'bg-red-600'
                 );
             }
         }
 
-        // ចែករំលែកព័ត៌មានទំនិញ (លើទូរស័ព្ទនឹងលោតផ្ទាំង Share បើមិនគាំទ្រនឹង Copy ជំនួស)
+        // ចែករំលែកព័ត៌មានទំនិញ រួមទាំងឯកសាររូបភាពផលិតផល (លើទូរស័ព្ទនឹងភ្ជាប់ទាំងរូបភាពផ្ទាល់)
         async function shareProductInfo(productIdx) {
             const p = products[productIdx];
             if (!p) return;
@@ -1047,6 +1046,33 @@
             const text = buildProductMessage(p, true);
 
             if (navigator.share) {
+                // ព្យាយាមភ្ជាប់រូបភាពផ្ទាល់ជាមួយសារ (ដំណើរការលើ Chrome / Safari លើទូរស័ព្ទ)
+                if (p.linkphoto && p.linkphoto.startsWith('http') && navigator.canShare) {
+                    try {
+                        showToast(
+                            currentLang === 'km' ? '⏳ កំពុងរៀបចំរូបភាព...' : '⏳ 正在准备图片...',
+                            'bg-blue-600'
+                        );
+                        const resp = await fetch(p.linkphoto);
+                        if (resp.ok) {
+                            const blob = await resp.blob();
+                            const ext = (blob.type && blob.type.split('/')[1]) ? blob.type.split('/')[1].replace('jpeg', 'jpg') : 'jpg';
+                            const safeCode = (p.code || 'product').replace(/[^a-zA-Z0-9_-]/g, '_');
+                            const file = new File([blob], `${safeCode}.${ext}`, { type: blob.type || 'image/jpeg' });
+                            if (navigator.canShare({ files: [file] })) {
+                                await navigator.share({
+                                    files: [file],
+                                    title: `[${p.code}] ${displayName}`,
+                                    text: text
+                                });
+                                return;
+                            }
+                        }
+                    } catch (e) {
+                        if (e && e.name === 'AbortError') return;
+                    }
+                }
+
                 try {
                     await navigator.share({
                         title: `[${p.code}] ${displayName}`,
